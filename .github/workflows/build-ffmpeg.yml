@@ -1,0 +1,162 @@
+name: Build ffmpeg
+
+on:
+  push:
+    tags: ["ffmpeg-*"]
+  workflow_dispatch:
+
+env:
+  FFMPEG_BRANCH: n7.1
+  SDL2_VERSION: 2.30.9
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: linux-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Write static build script
+        run: |
+          cat > build.sh <<'SCRIPT'
+          set -eux
+          apk add --no-cache build-base git nasm yasm pkgconf perl linux-headers \
+            openssl-dev openssl-libs-static binutils file
+          git clone --depth 1 --branch "$FFMPEG_BRANCH" https://git.ffmpeg.org/ffmpeg.git src
+          cd src
+          ./configure \
+            --disable-everything --disable-autodetect \
+            --disable-doc --disable-debug \
+            --disable-ffplay --disable-sdl2 \
+            --enable-ffmpeg --enable-ffprobe \
+            --enable-small \
+            --enable-static --disable-shared \
+            --pkg-config-flags="--static" \
+            --extra-ldflags="-static" \
+            --enable-network \
+            --enable-protocol=file,pipe,tcp,http,https,tls \
+            --enable-openssl --enable-version3 \
+            --enable-demuxer=mov \
+            --enable-parser=h264,aac \
+            --enable-decoder=h264,aac \
+            --enable-filter=fps,scale,format,aresample,aformat,null,anull \
+            --enable-encoder=rawvideo,pcm_s16le \
+            --enable-muxer=rawvideo,s16le \
+            --enable-swscale --enable-swresample
+          make -j"$(nproc)"
+          strip ffmpeg ffprobe
+          if readelf -d ffmpeg | grep -q NEEDED; then echo "ffmpeg ist nicht statisch"; exit 1; fi
+          ./ffmpeg -hide_banner -version
+          ./ffmpeg -hide_banner -decoders | grep -E "h264|aac"
+          mkdir -p /work/dist
+          cp ffmpeg ffprobe /work/dist/
+          SCRIPT
+      - name: Build ffmpeg + ffprobe in Alpine
+        run: |
+          docker run --rm -e FFMPEG_BRANCH="$FFMPEG_BRANCH" \
+            -v "$PWD:/work" -w /work alpine:3.20 sh /work/build.sh
+
+      - name: Build ffplay
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm yasm pkg-config libsdl2-dev libssl-dev git
+          git clone --depth 1 --branch "$FFMPEG_BRANCH" https://git.ffmpeg.org/ffmpeg.git play-src
+          cd play-src
+          ./configure \
+            --disable-everything --disable-autodetect \
+            --disable-doc --disable-debug \
+            --disable-ffmpeg --disable-ffprobe \
+            --enable-ffplay --enable-sdl2 \
+            --enable-small \
+            --enable-network \
+            --enable-protocol=file,pipe,tcp,http,https,tls \
+            --enable-openssl --enable-version3 \
+            --enable-demuxer=mov \
+            --enable-parser=h264,aac \
+            --enable-decoder=h264,aac \
+            --enable-filter=fps,scale,format,aresample,aformat,null,anull \
+            --enable-swscale --enable-swresample
+          make -j"$(nproc)" ffplay
+          strip ffplay
+          ./ffplay -version
+          cp ffplay "$GITHUB_WORKSPACE/dist/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  windows:
+    name: windows-x64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 nasm yasm pkg-config git make
+      - name: Prepare static SDL2 (mingw)
+        run: |
+          curl -fsSL -o sdl.tar.gz \
+            "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-devel-${SDL2_VERSION}-mingw.tar.gz"
+          tar xf sdl.tar.gz
+          make -C "SDL2-${SDL2_VERSION}" install-package \
+            arch=x86_64-w64-mingw32 prefix="$PWD/sdl-prefix"
+      - name: Build
+        run: |
+          git clone --depth 1 --branch "$FFMPEG_BRANCH" https://git.ffmpeg.org/ffmpeg.git src
+          cd src
+          export PKG_CONFIG_PATH="$GITHUB_WORKSPACE/sdl-prefix/lib/pkgconfig"
+          ./configure \
+            --arch=x86_64 --target-os=mingw32 \
+            --cross-prefix=x86_64-w64-mingw32- \
+            --pkg-config-flags="--static" \
+            --disable-everything --disable-autodetect \
+            --disable-doc --disable-debug \
+            --enable-ffmpeg --enable-ffprobe --enable-ffplay --enable-sdl2 \
+            --enable-small \
+            --enable-static --disable-shared \
+            --extra-ldflags="-static" \
+            --enable-network --enable-schannel \
+            --enable-protocol=file,pipe,tcp,http,https,tls \
+            --enable-demuxer=mov \
+            --enable-parser=h264,aac \
+            --enable-decoder=h264,aac \
+            --enable-filter=fps,scale,format,aresample,aformat,null,anull \
+            --enable-encoder=rawvideo,pcm_s16le \
+            --enable-muxer=rawvideo,s16le \
+            --enable-swscale --enable-swresample
+          make -j"$(nproc)"
+          x86_64-w64-mingw32-strip ffmpeg.exe ffprobe.exe ffplay.exe
+          file ffmpeg.exe ffplay.exe
+          mkdir -p ../dist
+          cp ffmpeg.exe ffprobe.exe ffplay.exe ../dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: collected
+      - name: Create ffmpeg-build.zip
+        run: |
+          chmod +x collected/linux-*/*
+          cd collected
+          zip -r ../ffmpeg-build.zip linux-x64 linux-arm64 windows-x64
+          cd ..
+          unzip -l ffmpeg-build.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ffmpeg-build.zip
