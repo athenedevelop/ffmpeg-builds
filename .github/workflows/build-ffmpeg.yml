@@ -54,7 +54,7 @@ jobs:
             --enable-swscale --enable-swresample
           make -j"$(nproc)"
           strip ffmpeg ffprobe
-          if readelf -d ffmpeg | grep -q NEEDED; then echo "ffmpeg is not static"; exit 1; fi
+          if readelf -d ffmpeg | grep -q NEEDED; then echo "ffmpeg ist nicht statisch"; exit 1; fi
           ./ffmpeg -hide_banner -version
           ./ffmpeg -hide_banner -decoders | grep -E "h264|aac"
           mkdir -p /work/dist
@@ -118,6 +118,7 @@ jobs:
           ./configure \
             --arch=x86_64 --target-os=mingw32 \
             --cross-prefix=x86_64-w64-mingw32- \
+            --pkg-config=pkg-config \
             --pkg-config-flags="--static" \
             --disable-everything --disable-autodetect \
             --disable-doc --disable-debug \
@@ -133,7 +134,8 @@ jobs:
             --enable-filter=fps,scale,format,aresample,aformat,null,anull \
             --enable-encoder=rawvideo,pcm_s16le \
             --enable-muxer=rawvideo,s16le \
-            --enable-swscale --enable-swresample
+            --enable-swscale --enable-swresample \
+            || { tail -n 60 ffbuild/config.log; exit 1; }
           make -j"$(nproc)"
           x86_64-w64-mingw32-strip ffmpeg.exe ffprobe.exe ffplay.exe
           file ffmpeg.exe ffplay.exe
