@@ -54,7 +54,7 @@ jobs:
             --enable-swscale --enable-swresample
           make -j"$(nproc)"
           strip ffmpeg ffprobe
-          if readelf -d ffmpeg | grep -q NEEDED; then echo "ffmpeg ist nicht statisch"; exit 1; fi
+          if readelf -d ffmpeg | grep -q NEEDED; then echo "ffmpeg is not static"; exit 1; fi
           ./ffmpeg -hide_banner -version
           ./ffmpeg -hide_banner -decoders | grep -E "h264|aac"
           mkdir -p /work/dist
@@ -64,6 +64,7 @@ jobs:
         run: |
           docker run --rm -e FFMPEG_BRANCH="$FFMPEG_BRANCH" \
             -v "$PWD:/work" -w /work alpine:3.20 sh /work/build.sh
+          sudo chown -R "$(id -u):$(id -g)" dist
 
       - name: Build ffplay
         run: |
@@ -106,6 +107,7 @@ jobs:
           curl -fsSL -o sdl.tar.gz \
             "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-devel-${SDL2_VERSION}-mingw.tar.gz"
           tar xf sdl.tar.gz
+          mkdir -p "$PWD/sdl-prefix"
           make -C "SDL2-${SDL2_VERSION}" install-package \
             arch=x86_64-w64-mingw32 prefix="$PWD/sdl-prefix"
       - name: Build
@@ -150,13 +152,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: collected
-      - name: Create ffmpeg-build.zip
+      - name: Create zips
         run: |
           chmod +x collected/linux-*/*
-          cd collected
-          zip -r ../ffmpeg-build.zip linux-x64 linux-arm64 windows-x64
-          cd ..
-          unzip -l ffmpeg-build.zip
+          (cd collected/linux-x64   && zip -j ../../linux-x64.zip   ffmpeg ffprobe ffplay)
+          (cd collected/linux-arm64 && zip -j ../../linux-arm64.zip ffmpeg ffprobe ffplay)
+          (cd collected/windows-x64 && zip -j ../../win-x64.zip     ffmpeg.exe ffprobe.exe ffplay.exe)
+          for z in linux-x64 linux-arm64 win-x64; do unzip -l $z.zip; done
       - uses: softprops/action-gh-release@v2
         with:
-          files: ffmpeg-build.zip
+          files: |
+            linux-x64.zip
+            linux-arm64.zip
+            win-x64.zip
