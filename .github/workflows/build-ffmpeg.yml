@@ -50,7 +50,7 @@ jobs:
             --enable-decoder=h264,aac \
             --enable-filter=fps,scale,format,aresample,aformat,null,anull \
             --enable-encoder=rawvideo,pcm_s16le \
-            --enable-muxer=rawvideo,s16le \
+            --enable-muxer=rawvideo,pcm_s16le \
             --enable-swscale --enable-swresample
           make -j"$(nproc)"
           strip ffmpeg ffprobe
@@ -133,7 +133,7 @@ jobs:
             --enable-decoder=h264,aac \
             --enable-filter=fps,scale,format,aresample,aformat,null,anull \
             --enable-encoder=rawvideo,pcm_s16le \
-            --enable-muxer=rawvideo,s16le \
+            --enable-muxer=rawvideo,pcm_s16le \
             --enable-swscale --enable-swresample \
             || { tail -n 60 ffbuild/config.log; exit 1; }
           make -j"$(nproc)"
